@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Compiled Human Intents – secondorder.xyz</title>
+    <link rel="icon" href="/favicon.ico" type="image/x-icon">
+    <style>
+
+      body {
+          background: #ffffff;
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+          color: #333;
+          max-width: 650px;
+          margin: 4rem auto;
+          padding: 0 1rem;
+          line-height: 1.7;
+      }
+
+      h1 {
+          font-size: 2rem;
+          margin-bottom: 1.5rem;
+          text-align: center;
+      }
+
+      h2 {
+          font-size: 1.15rem;
+          font-weight: 600;
+          margin-top: 3rem;
+          margin-bottom: 1rem;
+          color: #222;
+      }
+
+      p {
+          margin-bottom: 1.5rem;
+          font-size: 1.1rem;
+      }
+
+      .lede {
+          font-size: 1.2rem;
+          color: #555;
+          margin-bottom: 2.5rem;
+          text-align: center;
+      }
+
+      .flow {
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+          font-size: 0.9rem;
+          line-height: 1.9;
+          color: #444;
+          background: #fafafa;
+          border: 1px solid #eee;
+          border-radius: 6px;
+          padding: 0.9rem 1rem;
+          margin: 1.75rem 0;
+          overflow-wrap: anywhere;
+      }
+
+      .pairs {
+          margin: 0 0 1.5rem 0;
+      }
+
+      .pairs dt {
+          color: #777;
+          font-size: 0.95rem;
+          margin-top: 1rem;
+      }
+
+      .pairs dd {
+          margin: 0.15rem 0 0 0;
+          font-size: 1.1rem;
+      }
+
+      .divider {
+          text-align: center;
+          font-size: 1.2rem;
+          color: #aaa;
+          margin: 3rem 0 1rem 0;
+          letter-spacing: 0.1em;
+      }
+
+      a {
+          color: #555;
+          text-decoration: none;
+      }
+
+      a:hover {
+          color: #000;
+      }
+
+      p a {
+          text-decoration: underline;
+          text-underline-offset: 2px;
+      }
+
+      footer {
+          margin-top: 2.25rem;
+          text-align: center;
+      }
+
+      footer a {
+          color: #888;
+          font-size: .7rem;
+          text-decoration: underline dotted;
+          text-underline-offset: 2px;
+      }
+
+      footer a:hover { color: #333; }
+
+      .build-note {
+          position: fixed;
+          bottom: 18px;
+          right: 22px;
+          font-size: 0.75rem;
+          color: #aaa;
+          opacity: 0.6;
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+          pointer-events: none;
+      }
+
+      @media (max-width: 600px) {
+          body { margin: 2.5rem auto; }
+          .build-note { display: none; }
+      }
+    </style>
+  </head>
+
+  <body>
+    <h1>Compiled Human Intents</h1>
+
+    <p class="lede">Maybe humans aren't the bottleneck. Maybe it's the tooling.</p>
+
+    <p>
+      Addy Osmani recently wrote about the growing bottleneck in AI-assisted software development.
+      Coding agents can now produce software much faster than humans can review it, which breaks a
+      process built around roughly human-speed production. In
+      <a href="https://addyosmani.com/blog/agentic-code-review" target="_blank" rel="noopener"><em>Agentic Code Review</em></a>,
+      he argues that the era of having a human read every generated line is ending.
+    </p>
+
+    <p>
+      I think that's probably right. But it raises a different question: what if the problem isn't
+      that humans review code too slowly? What if source code is increasingly the wrong artifact for
+      humans to review?
+    </p>
+
+    <p>
+      There is some precedent for this in the history of programming languages. Each major increase
+      in abstraction moved programmers further away from the representation the machine ultimately
+      executes. We moved from machine code to assembly, then to languages like C, and eventually to
+      languages with garbage collection, richer type systems, pattern matching, algebraic data types
+      and other abstractions. The lower layers didn't disappear. Humans simply stopped working directly
+      in them most of the time.
+    </p>
+
+    <p>
+      But abstraction wasn't only about making programmers more productive. Our tooling also began
+      providing stronger guarantees as programs moved between those layers.
+    </p>
+
+    <p>
+      Consider a language like OCaml. If a domain is modeled using algebraic data types, the compiler
+      knows something about the possible shapes values can take. Pattern matching lets the compiler
+      reason about whether those possibilities have been accounted for. Add another variant and fail
+      to handle it somewhere, and the compiler can often tell you before the program runs.
+    </p>
+
+    <p>
+      The compiler doesn't understand the business reason the invariant exists. It doesn't need to.
+      Part of the programmer's intent has been expressed in a form the tooling can enforce.
+    </p>
+
+    <p>
+      That distinction becomes much more interesting when the programmer producing the implementation
+      is a machine.
+    </p>
+
+    <h2>The abstraction round trip</h2>
+
+    <p>
+      A growing amount of AI-assisted development starts with a human describing something at a fairly
+      high level. Build this workflow. Preserve this behavior. Don't perform an external mutation without approval. Make sure these conditions hold when the work completes.
+    </p>
+
+    <p>
+      An agent can turn that description into hundreds or thousands of lines of implementation remarkably
+      quickly. But our review process then asks a human to inspect those lines and determine whether the
+      original intent survived.
+    </p>
+
+    <div class="flow">Human intent → AI → source code → human review → reconstructed intent</div>
+
+    <p>
+      The model crosses the abstraction boundary in one direction, and the reviewer is asked to cross it
+      again in the other.
+    </p>
+
+    <p>
+      That seems unlikely to be the final shape of AI-assisted software development.
+    </p>
+
+    <p>
+      If machines increasingly own the implementation, humans may need to spend more of their time
+      specifying the properties of the result: what outcome is desired, what must remain true, what may
+      change, which actions are permitted, and which actions require approval.
+    </p>
+
+    <p>
+      We already express all of these things today. The problem is that we express them in different places.
+      Some live in tickets and prompts. Some live in tests. Others live in type systems, permission systems,
+      policy files, review comments, or simply in the heads of experienced engineers.
+    </p>
+
+    <p>
+      An AI can read all of those things. <strong>But reading a constraint and being unable to violate it are very
+      different properties.</strong>
+    </p>
+
+    <p>
+      That may be where the tooling is still one abstraction too low.
+    </p>
+
+    <h2>Compiled human intents</h2>
+
+    <p>
+      I've been thinking about the missing abstraction as something like compiled human intents.
+    </p>
+
+    <p>
+      The idea isn't that natural language becomes the next programming language. Natural language is useful
+      precisely because it is expressive and tolerant of ambiguity. Those same properties make it a poor
+      executable contract.
+    </p>
+
+    <p>
+      Instead, imagine a human specifying an outcome along with the constraints, permissions and invariants
+      that matter. Tooling could progressively turn more of those into properties the surrounding system can
+      actually enforce.
+    </p>
+
+    <p>
+      The agent would retain considerable freedom over implementation, but that freedom would exist inside
+      boundaries established outside the agent itself. The important shift is that more of the human's intent
+      survives the abstraction boundary in a form the tooling can enforce.
+    </p>
+
+    <p>
+      Source code doesn't disappear in this model. It may still be the implementation the agent produces.
+      Engineers may still inspect it when debugging, investigating failures, working on particularly sensitive
+      paths, or trying to understand how something actually works.
+    </p>
+
+    <p>
+      What changes is its role as the primary contract between the human and the machine.
+    </p>
+
+    <p>
+      There is an analogy here to compiled languages. A compiler produces lower-level instructions, but
+      translation is only part of what makes a compiler valuable. It can also preserve and enforce properties
+      expressed at the higher level.
+    </p>
+
+    <p>
+      If I add a variant to an algebraic data type and forget to handle it, I don't want an AI reviewer to
+      notice the omission most of the time. I want the compiler to reject the program.
+    </p>
+
+    <p>
+      The same principle should apply to an agent operating on the world. If an external mutation requires
+      approval, that requirement shouldn't merely exist as a sentence in a prompt that the agent is expected
+      to respect. The execution should be impossible without approval.
+    </p>
+
+    <p>
+      That is what I mean by compiling human intent. The goal isn't to compile English directly into machine
+      code. It is to take the parts of human intent that matter for correctness and authority and express more
+      of them in forms the surrounding tooling can enforce.
+    </p>
+
+    <h2>What happens to code review?</h2>
+
+    <p>
+      Tests are clearly part of this future, as are types, static analysis, evals, permissions and policy
+      systems. Addy's argument is compelling precisely because these mechanisms can absorb review work that
+      doesn't require human judgment.
+    </p>
+
+    <p>
+      But they currently exist as separate layers, each answering a different question.
+    </p>
+
+    <dl class="pairs">
+      <dt>A test tells us</dt>
+      <dd>Given X, produce Y.</dd>
+
+      <dt>A type system tells us</dt>
+      <dd>Y cannot have this shape.</dd>
+
+      <dt>A permission system tells us</dt>
+      <dd>This operation may not occur.</dd>
+
+      <dt>An approval policy tells us</dt>
+      <dd>A human must authorize this transition.</dd>
+
+      <dt>An intent tells us</dt>
+      <dd>What are we actually trying to accomplish?</dd>
+    </dl>
+
+    <p>
+      An intent sits above all of them. It describes what we are trying to accomplish and which of those
+      guarantees matter for this particular piece of work.
+    </p>
+
+    <p>
+      The interesting opportunity may therefore be less about inventing one new verification mechanism and
+      more about giving those mechanisms a common object to organize around.
+    </p>
+
+    <p>
+      That also changes the way I think about humans becoming the bottleneck.
+    </p>
+
+    <p>
+      If an AI can generate 20,000 lines of code in the time it takes a human to carefully review 500, then
+      humans are obviously the bottleneck in a workflow that requires them to read the 20,000 lines.
+    </p>
+
+    <p>
+      But we've encountered versions of this problem before. Humans can't review optimized assembly at the
+      rate a compiler can produce it either. We didn't solve that by teaching programmers to read assembly
+      faster. We changed the abstraction at which most programmers worked and built tooling that gave them
+      sufficient guarantees about what happened below it.
+    </p>
+
+    <p>
+      AI may require another move of the same kind.
+    </p>
+
+    <p>
+      The important question, then, isn't whether engineers will continue to read code. Of course they will.
+      It's what artifact deserves most of their attention when machines are producing an increasing share of
+      the implementation.
+    </p>
+
+    <p>
+      I suspect that artifact moves closer to human intent: the outcome we want, the constraints we care about,
+      and the authority we're willing to delegate.
+    </p>
+
+    <p>
+      The implementation remains below it, just as lower-level representations have remained beneath every
+      previous generation of programming languages.
+    </p>
+
+    <p>
+      If that happens, humans may turn out not to be the bottleneck after all. Our tooling may simply be asking
+      them to work one abstraction too low.
+    </p>
+
+    <div class="divider">++++++++++++++</div>
+
+    <footer>
+      <a href="index.html">⧉ Collected Writings ↗</a>
+    </footer>
+
+    <div class="build-note">
+      This page ships no executable code.
+    </div>
+  </body>
+</html>
+
