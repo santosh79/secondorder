@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Inside Current – secondorder.xyz</title>
+    <link rel="icon" href="/favicon.ico" type="image/x-icon">
+    <style>
+
+      body {
+          background: #ffffff;
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+          color: #333;
+          max-width: 650px;
+          margin: 4rem auto;
+          padding: 0 1rem;
+          line-height: 1.7;
+      }
+
+      h1 {
+          font-size: 2rem;
+          margin-bottom: 1.5rem;
+          text-align: center;
+      }
+
+      h2 {
+          font-size: 1.15rem;
+          font-weight: 600;
+          margin-top: 3rem;
+          margin-bottom: 1rem;
+          color: #222;
+      }
+
+      h3 {
+          font-size: 1.02rem;
+          font-weight: 600;
+          margin-top: 2rem;
+          margin-bottom: 0.75rem;
+          color: #333;
+      }
+
+      p {
+          margin-bottom: 1.5rem;
+          font-size: 1.1rem;
+      }
+
+      ul {
+          margin: 0 0 1.5rem 0;
+          padding-left: 1.25rem;
+      }
+
+      ol {
+          margin: 0 0 1.5rem 0;
+          padding-left: 1.5rem;
+      }
+
+      li {
+          font-size: 1.1rem;
+          margin-bottom: 0.6rem;
+      }
+
+      .lede {
+          font-size: 1.2rem;
+          color: #555;
+          margin-bottom: 2.5rem;
+          text-align: center;
+      }
+
+      code {
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+          font-size: 0.85em;
+          background: #f5f5f5;
+          border-radius: 3px;
+          padding: 0.1em 0.3em;
+          overflow-wrap: anywhere;
+      }
+
+      pre {
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+          font-size: 0.82rem;
+          line-height: 1.55;
+          color: #444;
+          background: #fafafa;
+          border: 1px solid #eee;
+          border-radius: 6px;
+          padding: 0.9rem 1rem;
+          margin: 1.75rem 0;
+          overflow-x: auto;
+      }
+
+      pre code {
+          font-size: inherit;
+          background: none;
+          padding: 0;
+          overflow-wrap: normal;
+      }
+
+      .divider {
+          text-align: center;
+          font-size: 1.2rem;
+          color: #aaa;
+          margin: 3rem 0 1rem 0;
+          letter-spacing: 0.1em;
+      }
+
+      a {
+          color: #555;
+          text-decoration: none;
+      }
+
+      a:hover {
+          color: #000;
+      }
+
+      p a, li a {
+          text-decoration: underline;
+          text-underline-offset: 2px;
+      }
+
+      footer {
+          margin-top: 2.25rem;
+          text-align: center;
+      }
+
+      footer a {
+          color: #888;
+          font-size: .7rem;
+          text-decoration: underline dotted;
+          text-underline-offset: 2px;
+      }
+
+      footer a:hover { color: #333; }
+
+      .build-note {
+          position: fixed;
+          bottom: 18px;
+          right: 22px;
+          font-size: 0.75rem;
+          color: #aaa;
+          opacity: 0.6;
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+          pointer-events: none;
+      }
+
+      @media (max-width: 600px) {
+          body { margin: 2.5rem auto; }
+          .build-note { display: none; }
+          pre { font-size: 0.75rem; }
+      }
+    </style>
+  </head>
+
+  <body>
+    <h1>Inside Current</h1>
+
+    <p class="lede">Building a proposal-centric agent runtime in Elixir/OTP.</p>
+
+    <p>
+      Most AI coding agents today collapse reasoning and execution into a single loop. The model decides
+      to edit a file or run a command, calls a tool, observes stdout, and keeps going. Even when there is a
+      confirmation prompt in front of each tool call, the unit of control is the individual step, and the
+      only record of what happened is a chat transcript.
+    </p>
+
+    <p>
+      <a href="https://github.com/santosh79/current" target="_blank" rel="noopener">Current</a> explores a
+      different execution model: <strong>the proposal boundary</strong>. The model never modifies the system.
+      It gathers read-only context through the runtime and returns a complete, typed proposal. A human—or
+      another agent over HTTP or MCP—reviews it, approves, rejects, or requests revisions. Only after an
+      explicit approval event is recorded can a separate <code>apply</code> step execute the intents and
+      independently verify the model's claims against the results.
+    </p>
+
+    <p>
+      Saying "the model can only propose" is straightforward conceptually. Enforcing it reliably in the
+      presence of concurrent API calls, process crashes, untrusted LLM output, and mutable filesystems is a
+      systems engineering problem.
+    </p>
+
+    <p>
+      This post walks through how Current is engineered under the hood in Elixir/OTP, why specific
+      primitives were chosen, and where the guarantees deliberately stop.
+    </p>
+
+    <h2>1. Three primitives: intents, artifacts, and events</h2>
+
+    <p>Current's architecture rests on three data types:</p>
+
+    <ul>
+      <li>
+        <strong>Intents</strong> are data in a closed algebra of nine operations (<code>read_file</code>,
+        <code>glob</code>, <code>grep</code>, <code>write_file</code>, <code>edit_file</code>,
+        <code>delete_file</code>, <code>run_command</code>, <code>claim</code>, <code>report</code>). The model
+        cannot invent new operations, and nothing outside this set can be decoded or executed.
+      </li>
+      <li>
+        <strong>Artifacts</strong> are immutable blobs stored in <code>Current.BlobStore</code> and addressed
+        by their SHA-256 hash (<code>sha256:&lt;hex&gt;</code>). File contents, edit strings, command
+        stdout/stderr, and raw model replies all live here rather than inline in the log.
+      </li>
+      <li>
+        <strong>Events</strong> are past-tense, versioned facts (<code>TaskCreated</code>,
+        <code>ProposalProduced</code>, <code>ProposalApproved</code>, <code>EffectApplied</code>, etc.).
+        Everything in the runtime—tasks, proposals, workflow states—is a projection derived from the event log.
+      </li>
+    </ul>
+
+    <p>
+      One early practical lesson: <strong>models are bad at unified diffs.</strong> They routinely miscount
+      hunk headers, which breaks strict patching. Current's <code>EditFile</code> intent instead uses exact
+      byte-for-byte text replacement (<code>old_string</code> → <code>new_string</code>), implemented in a
+      small pure module (<code>Current.Edit</code>). <code>old_string</code> must occur exactly once unless
+      <code>replace_all: true</code> is set. Both <code>IntentValidator</code> and
+      <code>EffectApplicator</code> call the exact same <code>Current.Edit.replace/4</code> function so
+      validation and execution can never disagree about whether an edit applies.
+    </p>
+
+    <h2>2. One pure reducer as the single law</h2>
+
+    <p>At the center of the runtime is <code>Current.WorkflowReducer</code>, a pure state machine:</p>
+
+<pre><code>WorkflowReducer.apply_event(workflow | nil, event)
+  :: {:ok, Workflow.t()} | {:error, term()}</code></pre>
+
+    <p>
+      It reads no system clock, touches no disk, and makes no network calls. Every timestamp comes from the
+      event itself. All of Current's lifecycle invariants live here as explicit <code>(status, event)</code>
+      transition clauses:
+    </p>
+
+    <ul>
+      <li>
+        <strong>Approval is required before execution:</strong> <code>EffectApplicationStarted</code> is only
+        accepted from <code>:approved</code>.
+      </li>
+      <li>
+        <strong>Plans can never be applied:</strong> <code>ProposalApproved</code> is only accepted when
+        <code>mode: :apply</code>. (A <code>:plan</code> workflow passes through
+        <code>:waiting_for_approval</code> briefly before <code>WorkflowCompleted</code>; a review landing in
+        that window is rejected.)
+      </li>
+      <li>
+        <strong>Only the latest proposal can be decided:</strong> Approvals, rejections, revision requests,
+        and <code>EffectApplicationStarted</code> must name <code>Workflow.current_proposal(w).id</code>,
+        otherwise the reducer returns <code>{:error, {:stale_proposal, given_id, current_id}}</code>.
+      </li>
+      <li>
+        <strong>Revisions are bounded deterministically:</strong> The revision cap
+        (<code>max_revisions</code>) is read from config once at workflow creation and recorded on
+        <code>WorkflowCreated</code>. Replay never depends on live configuration.
+      </li>
+      <li>
+        <strong>Proposal lineage cannot be forged:</strong> <code>WorkflowOrchestrator</code>—never the
+        model—stamps <code>revision</code> and <code>revises</code>, and <code>WorkflowReducer</code> verifies
+        that each new proposal strictly extends the tail of <code>workflow.proposals</code>.
+      </li>
+    </ul>
+
+    <p>The crucial architectural property is that <strong>the same reducer runs at every layer</strong>:</p>
+
+    <ol>
+      <li>
+        <strong>Optimistic pre-check (<code>Current</code> API):</strong> Before proposing a review or apply
+        event to consensus, the API runs <code>WorkflowReducer.apply_event/2</code> against the current
+        projection so obvious errors fail fast.
+      </li>
+      <li>
+        <strong>Commit-time enforcement (<code>Current.EventStore</code>):</strong> Whenever a
+        consensus-confirmed commit arrives, <code>EventStore</code> replays that workflow's accepted events
+        plus the candidate event through <code>WorkflowReducer.replay/1</code>. If two approvals race, the
+        first commits and moves the workflow to <code>:approved</code>; the second fails the reducer check and
+        is routed to <code>Current.Consensus.FailedEventsLog</code> instead of becoming canonical.
+      </li>
+      <li>
+        <strong>Projections and recovery (<code>WorkflowStore</code>, <code>WorkflowOrchestrator</code>):</strong>
+        Projections and crash recovery simply fold the canonical stream through the same function.
+      </li>
+    </ol>
+
+    <p>
+      Because commit acceptance is a pure function of previously accepted events, restarting the node and
+      replaying the WAL reproduces not only every workflow state, but also every rejection.
+    </p>
+
+    <h2>3. The orchestrator is a policy, not a script</h2>
+
+    <p>
+      <code>Current.WorkflowOrchestrator</code> is a <code>GenServer</code> per active workflow, but it
+      intentionally avoids holding imperative control flow. Instead, it acts as an event-driven policy:
+    </p>
+
+<pre><code>Committed Event                -&gt; Next Proposed Event
+--------------------------------------------------------------------
+WorkflowCreated                -&gt; ProposalProductionStarted
+ProposalProductionStarted      -&gt; (spawn builder) -&gt; ProposalProduced
+ProposalProduced               -&gt; (validate)      -&gt; ProposalValidated
+ProposalRevisionRequested      -&gt; ProposalProductionStarted
+EffectApplicationStarted       -&gt; (spawn apply)   -&gt; EffectApplied* -&gt; EffectApplicationComplete
+EffectApplicationComplete      -&gt; WorkflowResultAssembled
+WorkflowResultAssembled        -&gt; WorkflowCompleted</code></pre>
+
+    <p>
+      The orchestrator subscribes to its workflow's stream via <code>Current.EventNotifier</code> (a
+      <code>Registry</code>-backed pub/sub) and reacts to <code>{:event_committed, entry}</code> messages.
+      Slow or impure work—calling an LLM provider or running <code>EffectApplicator</code>—is spawned in a
+      separate process. When that worker finishes, it sends a message back to the orchestrator, which
+      proposes the corresponding event to <code>Current.Consensus</code>.
+    </p>
+
+    <p>
+      Nothing an effect or model does counts until it has passed through consensus and come back as a
+      committed event.
+    </p>
+
+    <h2>4. A hash-chained, segmented WAL with schema upcasting</h2>
+
+    <p>
+      <code>Current.EventStore</code>, <code>WorkflowStore</code>, <code>ProposalStore</code>, and
+      <code>TaskStore</code> are all ETS-backed in-memory projections. The sole durable authority is
+      <code>Current.Consensus.Log</code>.
+    </p>
+
+    <h3>Why custom <code>:halt</code> segments instead of <code>:disk_log</code> <code>:wrap</code></h3>
+
+    <p>
+      <code>Consensus.Log</code> is built on Erlang's <code>:disk_log</code> using <code>:halt</code> files
+      named <code>&lt;path&gt;.00000001</code>, <code>&lt;path&gt;.00000002</code>, etc., rolling over once
+      the active segment crosses <code>max_segment_bytes</code> (default 64 MiB).
+    </p>
+
+    <p>Every commit links cryptographically to its predecessor:</p>
+
+<pre><code>commit 1              commit 2                commit 3
+┌────────────────┐    ┌──────────────────┐    ┌──────────────────┐
+│ index: 1       │    │ index: 2         │    │ index: 3         │
+│ previous: nil  │◀───│ previous: H(c1)  │◀───│ previous: H(c2)  │◀── head
+│ events: [...]  │    │ events: [...]    │    │ events: [...]    │
+└────────────────┘    └──────────────────┘    └──────────────────┘
+           H(c) = SHA-256(:erlang.term_to_binary(c, [:deterministic]))</code></pre>
+
+    <p>A few deliberate durability details in <code>Consensus.Log</code>:</p>
+
+    <ul>
+      <li>
+        <strong>Fsync before ack, rollover after ack:</strong> <code>put/2</code> verifies that the commit
+        strictly extends <code>head</code> (<code>index == head.index + 1</code> and
+        <code>previous_hash == Commit.hash(head)</code>), writes and calls <code>:disk_log.sync/1</code>, and
+        replies <code>:ok</code> using <code>{:continue, :maybe_rollover}</code>. That way, a rollover failure
+        can never invalidate an already-acknowledged commit.
+      </li>
+      <li>
+        <strong>Closed segments are read-only:</strong> Only the active (highest-numbered) segment is opened
+        <code>:read_write</code> and allowed to undergo <code>:disk_log</code> repair after an unclean
+        shutdown. Closed segments are opened <code>:read_only</code> and are immutable.
+      </li>
+      <li>
+        <strong>Fail closed on boot:</strong> On startup, <code>Consensus.Log</code> replays every segment
+        synchronously, checking sequential numbering, contiguous indexes, and hash links across segment
+        boundaries. Any gap, hash mismatch, or corrupt byte raises in <code>init/1</code>. The runtime refuses
+        to serve a history it cannot vouch for.
+      </li>
+    </ul>
+
+    <h3>Evolving events without rewriting history</h3>
+
+    <p>Events are immutable on disk, but structs evolve. Every event module uses <code>Current.Event.Versioned</code>:</p>
+
+<pre><code>defmodule Current.Event.WorkflowCreated do
+  use Current.Event.Versioned, version: 2
+  # ...
+  def upcast(fields, 1), do: Map.put_new(fields, :max_revisions, 10)
+end</code></pre>
+
+    <p>
+      When <code>EventStore</code> rebuilds from <code>Consensus.Log</code>, it passes every raw on-disk
+      event through <code>Current.Event.Schema.upcast/1</code>, stepping forward one version at a time. When
+      a change is genuinely non-migratable—such as adding required <code>model</code> to
+      <code>TaskCreated</code> in v3—the upcaster explicitly raises <code>UpcastError</code> rather than
+      silently fabricating execution provenance. Similarly, reading a log written by a newer version raises
+      <code>FutureVersionError</code>.
+    </p>
+
+    <h2>5. Supervision topology and "never guess" crash semantics</h2>
+
+    <p>Elixir/OTP supervision lets us encode failure invariants directly into the process tree.</p>
+
+<pre><code>Current.Supervisor (:one_for_one)
+└── Current.RuntimeSupervisor (:one_for_one, auto_shutdown: :any_significant)
+    ├── Consensus.Log          [restart: :temporary, significant: true]
+    ├── Consensus.FailedEventsLog
+    ├── EventRegistry          [restart: :temporary, significant: true]
+    ├── EventStore             [restart: :temporary, significant: true]
+    ├── Consensus.Supervisor   (:rest_for_one)
+    │   ├── SingleNodeServer
+    │   ├── EventCommitter
+    │   ├── ActivityHub
+    │   └── ActivityLog
+    ├── TaskStore / ProposalStore / WorkflowStore
+    ├── WorkflowSupervisor     (DynamicSupervisor)
+    │   └── WorkflowRunner (per active workflow)
+    │       └── (monitored) WorkflowOrchestrator
+    ├── ModelCatalog
+    ├── TaskDispatcher
+    └── Bandit (HTTP + MCP)</code></pre>
+
+    <p>Three design decisions make failure handling predictable.</p>
+
+    <h3>1. Whole-incarnation restarts on WAL failure</h3>
+
+    <p>
+      <code>Consensus.Log</code>, <code>EventRegistry</code>, and <code>EventStore</code> are marked
+      <code>restart: :temporary, significant: true</code> under <code>RuntimeSupervisor</code> with
+      <code>auto_shutdown: :any_significant</code>. If the WAL or <code>EventStore</code> crashes, OTP shuts
+      down the entire <code>RuntimeSupervisor</code> tree cleanly, and <code>Current.Supervisor</code> starts
+      a fresh runtime incarnation from scratch—beginning with synchronous WAL replay. In-memory projections
+      can never silently survive out of sync with disk.
+    </p>
+
+    <h3>2. Per-workflow fault isolation via <code>WorkflowRunner</code></h3>
+
+    <p>
+      If a single workflow hits a deterministic bug and crash-loops, putting
+      <code>WorkflowOrchestrator</code> directly under <code>DynamicSupervisor</code> would eventually trip
+      the supervisor's restart intensity and kill every healthy sibling workflow.
+    </p>
+
+    <p>
+      Instead, <code>WorkflowRunner</code> sits in between. It starts <code>WorkflowOrchestrator</code>
+      <strong>unlinked</strong> (<code>start/1</code>) and watches it with <code>Process.monitor/1</code>.
+      Crashes arrive as <code>:DOWN</code> messages that <code>WorkflowRunner</code> retries with exponential
+      backoff (up to 5 attempts by default). Once the budget is exhausted, <code>WorkflowRunner</code>
+      proposes a durable <code>WorkflowAbandoned</code> event and exits <code>:normal</code>. One poisoned
+      workflow degrades cleanly without disturbing the rest of the runtime.
+    </p>
+
+    <h3>3. Never retry interrupted side effects</h3>
+
+    <p>
+      On startup, <code>TaskDispatcher</code> scans <code>WorkflowStore</code> for non-terminal workflows and
+      spawns a <code>WorkflowRunner</code> for each. <code>WorkflowOrchestrator</code> replays its event
+      stream and decides how to continue.
+    </p>
+
+    <p>
+      If a crash happened during <code>:planning</code> or <code>:validating</code>, retrying is safe—no
+      external mutation has occurred. If a crash happened during <code>:applying</code>—specifically after
+      <code>EffectApplicationStarted</code> or <code>EffectApplied</code> without reaching
+      <code>EffectApplicationComplete</code>—the orchestrator <strong>refuses to resume</strong>:
+    </p>
+
+<pre><code>defp recover(%Workflow{status: :applying}, events, state) do
+  case List.last(events) do
+    %Event.EffectApplicationStarted{} -&gt;
+      fail_interrupted_effects(state)
+
+    %Event.EffectApplied{intent: intent, result: %EffectResult.Claim{verified: false} = result} -&gt;
+      propose_effect_failed(state, intent, unverified_claim_reason(result))
+
+    %Event.EffectApplied{} -&gt;
+      fail_interrupted_effects(state)
+
+    %Event.EffectFailed{} = event -&gt;
+      react(event, state)
+
+    %Event.EffectApplicationComplete{} = event -&gt;
+      react(event, state)
+  end
+
+  {:noreply, state}
+end</code></pre>
+
+    <p>
+      An effect that may have already modified a file or executed a command without a durable completion
+      record is never silently re-executed. It becomes an explicit <code>WorkflowFailed</code> event in the
+      log. (Notice the one exception: if a <code>Claim</code> evaluated to <code>verified: false</code>,
+      <code>EffectApplied</code> was already committed to preserve the disproving evidence, so recovery
+      finishes recording the corresponding <code>EffectFailed</code>.)
+    </p>
+
+    <h2>6. Hardening the untrusted model boundary</h2>
+
+    <p>Treating the LLM as an untrusted external component shapes four modules.</p>
+
+    <h3>Layout-first exploration and bounded observations</h3>
+
+    <p>
+      When producing a proposal, <code>Current.ProjectContext.layout/1</code> walks the project using
+      <code>File.lstat/1</code> (never descending into symlinked directories, skipping <code>.git</code>,
+      <code>node_modules</code>, <code>_build</code>, lockfiles, and <code>.env*</code> via
+      <code>Current.ReadPolicy</code>) and hands the model only paths and byte sizes.
+    </p>
+
+    <p>
+      To inspect code, the model replies with <code>{"observe": [...]}</code> rather than a proposal.
+      <code>Current.Observer</code> executes those read-only intents (<code>read_file</code>,
+      <code>glob</code>, <code>grep</code>) under strict caps—at most 8 rounds, 20 requests per round,
+      200 KB per file, and 400 KB of total context—and records every observation (including refused ones,
+      with artifact IDs rather than raw content) directly on the resulting <code>Proposal</code>.
+    </p>
+
+    <h3>Two-pass decoding with zero dynamic atom minting</h3>
+
+    <p>
+      <code>Current.ProposalDecoder</code> parses raw JSON without ever calling
+      <code>String.to_atom/1</code>. Conditions like <code>"exit_code_equals"</code> are matched via
+      explicit allowlist clauses.
+    </p>
+
+    <p>
+      Because a model cannot know runtime-generated <code>Current.Id</code> values in advance, intents on the
+      wire may carry an arbitrary <code>"ref"</code> string that a later <code>claim</code> references via
+      <code>evidence.source_intent_ref</code>. The decoder runs in two passes: first assigning real
+      <code>sha256:</code> IDs and building a <code>ref -&gt; id</code> map (rejecting duplicate refs), then
+      constructing typed structs with resolved IDs.
+    </p>
+
+    <h3>Validation with an in-memory file overlay</h3>
+
+    <p>
+      A single proposal often creates a file and then edits it, or applies two sequential edits to the same
+      file. <code>Current.IntentValidator</code> checks the proposal before a reviewer ever sees it—without
+      touching disk—by threading a lightweight overlay map (<code>files</code>) across the intent list:
+    </p>
+
+    <ul>
+      <li><code>{:present, contents}</code> after a <code>write_file</code> or <code>edit_file</code></li>
+      <li><code>:absent</code> after a <code>delete_file</code></li>
+      <li>fallback to <code>File.read/1</code> on disk when untouched</li>
+    </ul>
+
+    <p>
+      If intent #2 tries to edit a string that intent #1 already replaced, validation catches it immediately
+      and fails the proposal before wasting a reviewer's time.
+    </p>
+
+    <h3>Two-tier path confinement (lexical + <code>realpath</code>)</h3>
+
+    <p>
+      Paths are absolutized against <code>task.project_dir</code> before the proposal is persisted.
+      <code>IntentValidator</code> runs a lexical containment check (<code>IntentPaths.violation/2</code>).
+      Because approval can arrive long after validation—giving the filesystem time to change—<code>EffectApplicator</code>
+      runs <code>IntentPaths.resolved_violation/2</code> immediately before touching disk, walking every path
+      component and following up to 40 symlinks via <code>IntentPaths.realpath/1</code> to verify the real
+      target is still inside the canonical <code>project_dir</code>.
+    </p>
+
+    <h2>7. Control plane: same invariants over CLI, HTTP, and MCP</h2>
+
+    <p>
+      Current exposes one public control-plane module (<code>Current.API</code>). The HTTP router
+      (<code>/v1/*</code>), the <code>current</code> CLI (which is simply an HTTP client speaking JSON over
+      <code>:httpc</code>), and the stateless MCP Streamable HTTP endpoint (<code>POST /mcp</code>, protocol
+      <code>2025-06-18</code>) all call <code>Current.API</code> and add no business rules of their own.
+    </p>
+
+    <p>
+      One subtle detail in <code>Current.HTTP.RequestGuard</code>: binding to <code>127.0.0.1</code> does not
+      protect a local daemon from DNS rebinding attacks initiated from a browser tab. Because
+      <code>/v1/*</code> and <code>/mcp</code> can approve and apply proposals, <code>RequestGuard</code>
+      validates both the <code>Host</code> header (exact loopback authority on the configured port or
+      <code>allowed_hosts</code>) and <code>Origin</code> header on every route <em>before</em>
+      <code>Plug.Parsers</code> reads the request body.
+    </p>
+
+    <h2>8. Where the guarantees stop</h2>
+
+    <p>
+      An architecture write-up is only useful if it is explicit about its boundaries. Today, Current is
+      early, single-node, and intentionally narrow:
+    </p>
+
+    <ul>
+      <li>
+        <strong>Not a sandbox.</strong> <code>run_command</code> is deny-by-default and gated by an exact
+        executable allowlist, but arguments are unrestricted and commands run with the runtime's user
+        privileges and inherited environment. Allowing <code>bash</code>, <code>node</code>, or
+        <code>mix</code> still grants arbitrary execution inside the project. Command timeouts, output caps,
+        and sandboxing are not built yet.
+      </li>
+      <li>
+        <strong>No built-in authentication.</strong> HTTP and MCP endpoints do not authenticate callers;
+        <code>reviewed_by</code> is recorded as supplied. Current guarantees that <em>an approval event
+        exists</em> before execution, not <em>who</em> was allowed to submit it—that belongs to a gateway or
+        policy hook in front of <code>/v1/proposals/:id/approve</code>.
+      </li>
+      <li>
+        <strong>TOCTOU is narrowed, not eliminated.</strong> Re-checking <code>realpath</code> before each
+        effect narrows the symlink race window between validation and execution, but doesn't eliminate
+        OS-level TOCTOU without <code>openat</code>/<code>O_NOFOLLOW</code> primitives.
+      </li>
+      <li>
+        <strong>Tamper-evident to the runtime, not yet signed.</strong> Anyone with write access to the data
+        directory can rewrite history and recompute the hash chain. Signing or externally anchoring head
+        hashes is on the roadmap, as is replacing <code>:erlang.term_to_binary([:deterministic])</code> with
+        a versioned canonical encoding that is guaranteed byte-identical across OTP major versions.
+      </li>
+    </ul>
+
+    <h2>Closing thought</h2>
+
+    <p>
+      There is a tendency to treat agent reliability as purely a model problem—better prompts, better evals,
+      more guardrails in the context window.
+    </p>
+
+    <p>
+      Those help, but once an agent's output touches real repositories and production systems, reliability
+      also becomes a runtime problem. Event sourcing, pure reducers, content-addressed storage, hash-chained
+      logs, and OTP supervision trees are decades-old ideas. Put in front of a probabilistic model, they turn
+      an open-ended agent loop into something inspectable, replayable, and accountable.
+    </p>
+
+    <p>
+      The full source code, threat model, and interactive walkthrough are available at
+      <a href="https://github.com/santosh79/current" target="_blank" rel="noopener">github.com/santosh79/current</a>
+      (MIT licensed).
+    </p>
+
+    <div class="divider">++++++++++++++</div>
+
+    <footer>
+      <a href="index.html">⧉ Collected Writings ↗</a>
+    </footer>
+
+    <div class="build-note">
+      This page ships no executable code.
+    </div>
+  </body>
+</html>
